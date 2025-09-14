@@ -1,0 +1,363 @@
+<!-- app/templates/index.html -->
+{% extends "base.html" %}
+{% block title %}Noticias{% if source_filter %} | {{ source_filter.name }}{% endif %}{% endblock %}
+{% block content %}
+
+{# Defaults seguros #}
+{% set filtros   = filtros|default({}) %}
+{% set facets    = facets|default({'regions': [], 'provincias': [], 'ciudades': []}) %}
+{% set primicias = primicias|default([]) %}
+{% set now_ts    = now_ts|default(0) %}
+{% set new_secs  = new_secs|default(21600) %}
+{% set DEBUG     = debug|default(False) %}
+{% set debug_data = debug_data|default({}) %}
+
+{% if source_filter %}
+  <h1 style="margin:6px 0 12px">Fuente: “{{ source_filter.name }}”</h1>
+{% endif %}
+
+{# -------- PANEL DEBUG EN PÁGINA (sólo si ?debug=1) -------- #}
+{% if DEBUG %}
+  <details open style="margin:8px 0 12px; border:1px dashed var(--border); padding:10px; border-radius:8px; background:#0b0f14;">
+    <summary style="cursor:pointer">🔎 Debug</summary>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:8px">
+      <div>
+        <h4>Filtros</h4>
+        <pre style="white-space:pre-wrap; word-break:break-word">{{ filtros | tojson(indent=2) }}</pre>
+      </div>
+      <div>
+        <h4>Facets (contadores)</h4>
+        <pre style="white-space:pre-wrap; word-break:break-word">{{ facets | tojson(indent=2) }}</pre>
+      </div>
+      <div style="grid-column:1 / -1">
+        <h4>Peek (primeros ítems)</h4>
+        <pre style="white-space:pre-wrap; word-break:break-word">{{ (debug_data.peek or []) | tojson(indent=2) }}</pre>
+      </div>
+    </div>
+    <p style="margin-top:8px">
+      Endpoint JSON rápido:
+      <a class="chip" href="/_debug/facetas{% if source_filter %}?fuente={{ source_filter.name|urlencode }}{% endif %}">/_debug/facetas</a>
+    </p>
+  </details>
+
+  <script>
+    // "Consola" del navegador
+    console.log('DEBUG filtros', {{ filtros|tojson }});
+    console.log('DEBUG facets', {{ facets|tojson }});
+    console.log('DEBUG peek', {{ (debug_data.peek or [])|tojson }});
+  </script>
+{% endif %}
+
+<form class="searchbar" method="get" action="{{ source_filter and url_for('web.por_fuente', source_slug=source_filter.slug) or url_for('web.home') }}">
+  <input type="text" name="q" placeholder="Buscar por título, contenido, fuente..." value="{{ q }}">
+  <input type="hidden" name="size" value="{{ size }}">
+  {% if filtros.region %}<input type="hidden" name="region" value="{{ filtros.region }}">{% endif %}
+  {% if filtros.provincia %}<input type="hidden" name="provincia" value="{{ filtros.provincia }}">{% endif %}
+  {% if filtros.ciudad %}<input type="hidden" name="ciudad" value="{{ filtros.ciudad }}">{% endif %}
+  {% if filtros.primicia %}<input type="hidden" name="primicia" value="{{ filtros.primicia }}">{% endif %}
+  {% if DEBUG %}<input type="hidden" name="debug" value="1">{% endif %}
+  <button type="submit">Buscar</button>
+  {% if q %}
+    <a class="btn-clear" href="{{ source_filter and url_for('web.por_fuente', source_slug=source_filter.slug) or url_for('web.home') }}{% if DEBUG %}?debug=1{% endif %}">Limpiar</a>
+  {% endif %}
+</form>
+
+<!-- Toolbar con filtros -->
+<div class="toolbar" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0 6px">
+
+  <!-- Filtro por fuente -->
+  <label style="color:#9aa4b2">Fuente:</label>
+  <select id="fuenteSelect" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text)">
+    <option value="{{ url_for('web.home') }}{% if DEBUG %}?debug=1{% endif %}" {{ 'selected' if not source_filter else '' }}>Todas</option>
+    {% for f in _fuentes_nav %}
+      <option value="{{ url_for('web.por_fuente', source_slug=f.slug) }}{% if DEBUG %}?debug=1{% endif %}" {{ 'selected' if (source_filter and source_filter.slug==f.slug) else '' }}>
+        {{ f.name }} ({{ f.count }})
+      </option>
+    {% endfor %}
+  </select>
+
+  <!-- Filtros de ubicación (dependientes simples) -->
+  <label style="color:#9aa4b2; margin-left:12px">Región:</label>
+  <form id="filtrosForm" method="get" action="{{ source_filter and url_for('web.por_fuente', source_slug=source_filter.slug) or url_for('web.home') }}" style="display:inline-flex; gap:8px; align-items:center">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="size" value="{{ size }}">
+    {% if DEBUG %}<input type="hidden" name="debug" value="1">{% endif %}
+    <select name="region" onchange="this.form.submit()" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text); min-width:150px">
+      <option value="">Todas</option>
+      {% for (name, count) in facets.regions %}
+        <option value="{{ name }}" {{ 'selected' if filtros.region==name else '' }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+
+    <label style="color:#9aa4b2">Provincia:</label>
+    <select name="provincia" onchange="this.form.submit()" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text); min-width:150px">
+      <option value="">Todas</option>
+      {% for (name, count) in facets.provincias %}
+        <option value="{{ name }}" {{ 'selected' if filtros.provincia==name else '' }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+
+    <label style="color:#9aa4b2">Ciudad:</label>
+    <select name="ciudad" onchange="this.form.submit()" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text); min-width:150px">
+      <option value="">Todas</option>
+      {% for (name, count) in facets.ciudades %}
+        <option value="{{ name }}" {{ 'selected' if filtros.ciudad==name else '' }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+
+    <label class="chip" style="cursor:pointer; display:flex; align-items:center; gap:6px">
+      <input name="primicia" value="1" type="checkbox" style="accent-color: var(--accent)" {{ 'checked' if filtros.primicia in ['1','true','True'] else '' }} onchange="this.form.submit()">
+      Sólo primicias
+    </label>
+  </form>
+
+  <!-- Toggle solo nuevas (cliente) -->
+  <label class="chip" style="cursor:pointer; display:flex; align-items:center; gap:6px; margin-left:auto">
+    <input id="soloNuevas" type="checkbox" style="accent-color: var(--accent)">
+    Sólo nuevas ({{ (new_secs // 3600) }}h)
+  </label>
+
+  <!-- Orden (cliente) -->
+  <label style="color:#9aa4b2;">Orden:</label>
+  <select id="ordenSelect" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text)">
+    <option value="pub_desc">Más recientes (publicación)</option>
+    <option value="seen_desc">Más recientes (detectadas)</option>
+    <option value="upd_desc">Más actualizadas</option>
+  </select>
+</div>
+
+<!-- PRIMICIAS -->
+{% if primicias and primicias|length > 0 %}
+  <h3 style="margin:12px 0 6px">Primicias {% if source_filter %}· {{ source_filter.name }}{% else %}· Global{% endif %}</h3>
+  <section class="cards" style="margin-bottom:10px">
+    {% for n in primicias %}
+      {% set is_new = n.first_seen_at and (now_ts - n.first_seen_at.timestamp()) < new_secs %}
+      <article class="card">
+        <a class="card-link" href="{{ url_for('web.detalle', nid=n.id) }}">
+          {% if n.imagen_local %}
+            {% set fname = n.imagen_local.split('/')[-1] %}
+            <img class="thumb" src="{{ url_for('api.get_image', filename=fname) }}" alt="imagen" loading="lazy">
+          {% elif n.imagen_url %}
+            <img class="thumb" src="{{ n.imagen_url }}" alt="imagen" loading="lazy">
+          {% else %}
+            <div class="thumb placeholder">Sin imagen</div>
+          {% endif %}
+          {% if is_new %}<span class="badge new">🆕</span>{% endif %}
+          <div class="card-body">
+            <h3 class="title">{{ n.titulo or "(Sin título)" }}</h3>
+            <div class="meta-row">
+              <span class="chip">{{ n.source or "—" }}</span>
+              <span class="chip">Primicia</span>
+            </div>
+          </div>
+        </a>
+      </article>
+    {% endfor %}
+  </section>
+{% endif %}
+
+<p class="meta">
+  {% set from_idx = (page - 1) * size + 1 %}
+  {% set to_idx = (page - 1) * size + (items|length) %}
+  {{ total }} resultado{{ '' if total==1 else 's' }}
+  {% if total > 0 %} · mostrando {{ from_idx }}–{{ to_idx }}{% endif %}
+  {% if q %} para <strong>"{{ q }}"</strong>{% endif %}
+  {% if source_filter %} en <strong>{{ source_filter.name }}</strong>{% endif %}
+  {% if filtros.region %} · Región: <strong>{{ filtros.region }}</strong>{% endif %}
+  {% if filtros.provincia %} · Provincia: <strong>{{ filtros.provincia }}</strong>{% endif %}
+  {% if filtros.ciudad %} · Ciudad: <strong>{{ filtros.ciudad }}</strong>{% endif %}
+  {% if filtros.primicia in ['1','true','True'] %} · <strong>Sólo primicias</strong>{% endif %}
+</p>
+
+{% if total == 0 %}
+  <div class="detail content" style="margin-top:10px">
+    <p><strong>Sin resultados.</strong></p>
+    <ul>
+      <li>Prueba con otros términos de búsqueda.</li>
+      <li>Quita filtros o amplía el tamaño de página.</li>
+      <li>Verifica que existan noticias para esta fuente/ubicación.</li>
+    </ul>
+  </div>
+{% else %}
+  <section class="cards" id="cardsGrid">
+    {% for n in items %}
+    {% set is_new = n.first_seen_at and (now_ts - n.first_seen_at.timestamp()) < new_secs %}
+    {% set is_headline = n.categoria and n.categoria|lower in ['titulares','headline','portada','principal'] %}
+    {% set words = (n.contenido and n.contenido.split()|length) or 0 %}
+    {% set read_min = (words // 200) + (1 if (words % 200) > 0 else 0) %}
+    <article class="card"
+             data-isnew="{{ 1 if is_new else 0 }}"
+             data-pubts="{{ n.fecha_publicacion and n.fecha_publicacion.timestamp() or 0 }}"
+             data-seents="{{ n.first_seen_at and n.first_seen_at.timestamp() or 0 }}"
+             data-updates="{{ n.update_count or 0 }}">
+      <a class="card-link" href="{{ url_for('web.detalle', nid=n.id) }}">
+        {% if n.imagen_local %}
+          {% set fname = n.imagen_local.split('/')[-1] %}
+          <img class="thumb" src="{{ url_for('api.get_image', filename=fname) }}" alt="imagen" loading="lazy">
+        {% elif n.imagen_url %}
+          <img class="thumb" src="{{ n.imagen_url }}" alt="imagen" loading="lazy">
+        {% else %}
+          <div class="thumb placeholder">Sin imagen</div>
+        {% endif %}
+
+        {% if is_new %}<span class="badge new" title="Noticia nueva">🆕</span>{% endif %}
+        {% if is_headline %}<span class="badge headline" title="Titular destacado">⭐</span>{% endif %}
+        {% if n.is_primicia %}<span class="badge" title="Primicia">⚡</span>{% endif %}
+
+        <div class="card-body">
+          <h3 class="title">{{ n.titulo or "(Sin título)" }}</h3>
+
+          {% if n.contenido %}
+            <p class="snippet" style="margin:.25rem 0 .4rem; color:var(--muted); max-height:3.2em; overflow:hidden">
+              {{ n.contenido[:180] }}{% if n.contenido|length > 180 %}…{% endif %}
+            </p>
+          {% endif %}
+          <div class="meta-row">
+            {% if n.source %}
+              <a class="chip" href="{{ url_for('web.por_fuente', source_slug=n.source|urlencode) }}{% if DEBUG %}?debug=1{% endif %}"
+                 onclick="event.stopPropagation()">{{ n.source }}</a>
+            {% else %}
+              <span class="chip">—</span>
+            {% endif %}
+            {% if n.categoria %}<span class="chip">{{ n.categoria }}</span>{% endif %}
+            {% if read_min %}<span class="chip" title="{{ words }} palabras">{{ read_min }} min</span>{% endif %}
+            {% if n.update_count and n.update_count > 0 %}
+              <span class="chip warn" title="Veces actualizada">Act. ×{{ n.update_count }}</span>
+            {% endif %}
+          </div>
+
+          <div class="dates">
+            {% if n.fecha_publicacion %}
+              <span>
+                Publicado:
+                <time data-iso="{{ n.fecha_publicacion.isoformat() }}"></time>
+                <small class="timeago" data-ts="{{ n.fecha_publicacion.timestamp() }}"></small>
+              </span>
+            {% endif %}
+            {% if n.last_changed_at %}
+              <span>
+                Último cambio:
+                <time data-iso="{{ n.last_changed_at.isoformat() }}"></time>
+                <small class="timeago" data-ts="{{ n.last_changed_at.timestamp() }}"></small>
+              </span>
+            {% endif %}
+          </div>
+
+          <div class="quick-actions" style="display:flex; gap:8px; margin-top:8px">
+            <button type="button" class="btn" onclick="event.preventDefault(); copyLink('{{ n.url }}')" title="Copiar enlace fuente">Copiar enlace</button>
+            <button type="button" class="btn" onclick="event.preventDefault(); shareCard('{{ n.url|e }}','{{ (n.titulo or 'Noticia')|e }}')" title="Compartir">Compartir</button>
+          </div>
+        </div>
+      </a>
+    </article>
+    {% endfor %}
+  </section>
+
+  {% if pages > 1 %}
+  <nav class="pagination">
+    {% set base = source_filter and url_for('web.por_fuente', source_slug=source_filter.slug) or url_for('web.home') %}
+    {% set qs_base = 'q=' ~ (q|urlencode) ~ '&size=' ~ size
+      ~ (filtros.region and '&region=' ~ filtros.region|urlencode or '')
+      ~ (filtros.provincia and '&provincia=' ~ filtros.provincia|urlencode or '')
+      ~ (filtros.ciudad and '&ciudad=' ~ filtros.ciudad|urlencode or '')
+      ~ (filtros.primicia and '&primicia=1' or '')
+      ~ (DEBUG and '&debug=1' or '')
+    %}
+    <a href="{{ base }}?{{ qs_base }}&page=1" class="{{ 'disabled' if page==1 else '' }}">« Primero</a>
+    <a href="{{ base }}?{{ qs_base }}&page={{ page-1 }}" class="{{ 'disabled' if page==1 else '' }}">‹ Anterior</a>
+    <span>Página {{ page }} de {{ pages }}</span>
+    <a href="{{ base }}?{{ qs_base }}&page={{ page+1 }}" class="{{ 'disabled' if page==pages else '' }}">Siguiente ›</a>
+    <a href="{{ base }}?{{ qs_base }}&page={{ pages }}" class="{{ 'disabled' if page==pages else '' }}">Última »</a>
+  </nav>
+  {% endif %}
+
+  <form class="searchbar" method="get" action="{{ source_filter and url_for('web.por_fuente', source_slug=source_filter.slug) or url_for('web.home') }}" style="justify-content:flex-end">
+    <input type="hidden" name="q" value="{{ q }}">
+    <input type="hidden" name="region" value="{{ filtros.region or '' }}">
+    <input type="hidden" name="provincia" value="{{ filtros.provincia or '' }}">
+    <input type="hidden" name="ciudad" value="{{ filtros.ciudad or '' }}">
+    <input type="hidden" name="primicia" value="{{ (filtros.primicia in ['1','true','True']) and '1' or '' }}">
+    {% if DEBUG %}<input type="hidden" name="debug" value="1">{% endif %}
+    <label for="size" style="align-self:center;color:#9aa4b2">Por página:</label>
+    <select name="size" id="size" onchange="this.form.submit()" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:#0f1216;color:var(--text)">
+      {% for opt in [12,20,30,40,60,100] %}
+        <option value="{{ opt }}" {{ 'selected' if size==opt else '' }}>{{ opt }}</option>
+      {% endfor %}
+    </select>
+    <input type="hidden" name="page" value="1">
+  </form>
+{% endif %}
+
+<script>
+  document.getElementById('fuenteSelect')?.addEventListener('change', (e)=>{
+    const url = e.target.value;
+    if(url) window.location.href = url;
+  });
+
+  async function copyLink(url){
+    try { await navigator.clipboard.writeText(url); alert('Enlace copiado'); }
+    catch { prompt('Copia el enlace:', url); }
+  }
+
+  function shareCard(url, title){
+    if(navigator.share){ navigator.share({title, url}).catch(()=>{}); }
+    else{ copyLink(url); }
+  }
+
+  function timeAgo(ts){
+    const secs = Math.max(0, Math.floor(Date.now()/1000 - ts));
+    if(secs < 60) return `hace ${secs}s`;
+    const mins = Math.floor(secs/60);
+    if(mins < 60) return `hace ${mins} min`;
+    const hrs = Math.floor(mins/60);
+    if(hrs < 24) return `hace ${hrs} h`;
+    const days = Math.floor(hrs/24);
+    return `hace ${days} d`;
+  }
+  function renderTimeago(){
+    document.querySelectorAll('.timeago').forEach(el=>{
+      const ts = Number(el.getAttribute('data-ts')||0);
+      if(ts>0) el.textContent = ` · ${timeAgo(ts)}`;
+    });
+  }
+
+  const soloNuevas = document.getElementById('soloNuevas');
+  function applySoloNuevas(){
+    const on = soloNuevas?.checked;
+    document.querySelectorAll('#cardsGrid .card').forEach(card=>{
+      const isNew = card.getAttribute('data-isnew') === '1';
+      card.style.display = (!on || isNew) ? '' : 'none';
+    });
+  }
+  soloNuevas?.addEventListener('change', applySoloNuevas);
+
+  const ordenSelect = document.getElementById('ordenSelect');
+  function applyOrden(){
+    const mode = ordenSelect?.value || 'pub_desc';
+    const grid = document.getElementById('cardsGrid');
+    if(!grid) return;
+    const cards = Array.from(grid.children);
+    cards.sort((a,b)=>{
+      const ap = Number(a.getAttribute('data-pubts')||0);
+      const bp = Number(b.getAttribute('data-pubts')||0);
+      const asn= Number(a.getAttribute('data-seents')||0);
+      const bsn= Number(b.getAttribute('data-seents')||0);
+      const au = Number(a.getAttribute('data-updates')||0);
+      const bu = Number(b.getAttribute('data-updates')||0);
+      if(mode==='pub_desc') return (bp - ap);
+      if(mode==='seen_desc') return (bsn - asn);
+      if(mode==='upd_desc') return (bu - au);
+      return 0;
+    });
+    cards.forEach(c=>grid.appendChild(c));
+  }
+  ordenSelect?.addEventListener('change', applyOrden);
+
+  document.addEventListener('DOMContentLoaded', ()=>{
+    renderTimeago();
+    applySoloNuevas();
+    applyOrden();
+  });
+</script>
+
+{% endblock %}

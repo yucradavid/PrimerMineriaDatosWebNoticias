@@ -1,0 +1,370 @@
+<!-- app/templates/fuentes.html -->
+{% extends "base.html" %}
+{% block title %}Fuentes | Noticias{% endblock %}
+{% block content %}
+
+<section>
+  <header style="display:flex;align-items:end;gap:12px;flex-wrap:wrap;justify-content:space-between">
+    <div>
+      <h1 style="margin:0 0 6px">Fuentes</h1>
+      <p class="meta" id="statsLine">
+        Total: <strong id="countTotal">{{ fuentes|length }}</strong> ·
+        Activas: <strong id="countActivas">{{ fuentes|selectattr('activo')|list|length }}</strong> ·
+        Inactivas: <strong id="countInactivas">{{ (fuentes|length) - (fuentes|selectattr('activo')|list|length) }}</strong>
+      </p>
+    </div>
+
+    <!-- Acciones masivas -->
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" id="btnScrapearSel" disabled>Scrapear seleccionadas</button>
+      <button class="btn" id="btnActivarSel" disabled>Activar seleccionadas</button>
+      <button class="btn" id="btnDesactivarSel" disabled>Desactivar seleccionadas</button>
+      <button class="btn" id="btnBorrarSel" style="border-color:#5a1a1a" disabled>Borrar seleccionadas</button>
+      <button class="btn" id="btnPurgarSel" style="border-color:#7a1a1a" disabled>Borrar+Purgar</button>
+    </div>
+  </header>
+
+  <!-- Alta rápida -->
+  <form class="searchbar" id="add-form" onsubmit="return addFuente(event)" style="margin-top:10px">
+    <input type="url" id="new-url" placeholder="Pega URL de noticia, portada o RSS..." required>
+    <button type="submit">Agregar</button>
+    <button type="button" class="btn" onclick="scrapearTodas()">Scrapear todas las fuentes activas</button>
+    <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
+      <input type="text" id="filterInput" placeholder="Filtrar por URL o dominio…" style="max-width:320px">
+      <label class="chip" style="display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="soloActivas">
+        Sólo activas
+      </label>
+    </span>
+  </form>
+
+  <div class="table-wrapper" style="overflow:auto;border-radius:10px;border:1px solid var(--border)">
+    <table class="table" id="fuentesTable" style="min-width:920px">
+      <thead>
+        <tr>
+          <th style="width:36px;text-align:center">
+            <input type="checkbox" id="checkAll">
+          </th>
+          <th style="width:70px">ID</th>
+          <th>URL</th>
+          <th style="width:180px">Dominio</th>
+          <th style="width:90px;text-align:center">Activo</th>
+          <th style="width:200px">Último scrape</th>
+          <th style="width:360px">Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="fuentes-tbody">
+        {% for f in fuentes %}
+        {% set domain = (f.url or '').split('/')[2] if '//' in (f.url or '') else (f.url or '') %}
+        <tr data-id="{{ f.id }}" data-activo="{{ 1 if f.activo else 0 }}">
+          <td style="text-align:center"><input type="checkbox" class="row-check"></td>
+          <td class="mono">#{{ f.id }}</td>
+          <td>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="url" value="{{ f.url }}" class="url-input" style="width:100%">
+              <a class="chip" href="{{ f.url }}" target="_blank" rel="noopener" title="Abrir fuente">↗</a>
+            </div>
+            <small class="meta">Guardado automático al cambiar</small>
+          </td>
+          <td>
+            <span class="chip" title="Dominio">{{ domain or "—" }}</span>
+          </td>
+          <td style="text-align:center">
+            <label class="chip" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer">
+              <input type="checkbox" class="activo-toggle" {% if f.activo %}checked{% endif %}>
+              <span class="badge" data-badge>
+                {% if f.activo %}🟢 Activa{% else %}⚪ Inactiva{% endif %}
+              </span>
+            </label>
+          </td>
+          <td>
+            {% if f.last_scraped_at %}
+              <time data-iso="{{ f.last_scraped_at.isoformat() }}"></time>
+              <small class="timeago" data-ts="{{ f.last_scraped_at.timestamp() }}"></small>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td class="actions" style="display:flex;gap:6px;flex-wrap:wrap">
+            <button onclick="guardar(this)">Guardar</button>
+            <button onclick="scrapear(this)">Scrapear ahora</button>
+            <button onclick="borrar(this, false)" style="border-color:#5a1a1a">Borrar</button>
+            <button onclick="borrar(this, true)" style="border-color:#7a1a1a">Borrar + purgar</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p class="meta" style="margin-top:10px">Tip: usa <kbd>/</kbd> para enfocar el filtro, <kbd>Ctrl</kbd> + clic para seleccionar varias filas.</p>
+</section>
+
+<!-- Toasts simples -->
+<div id="toast" style="position:fixed;bottom:16px;right:16px;z-index:50;display:none;background:#0f1216;border:1px solid var(--border);border-radius:10px;padding:10px 14px"></div>
+
+<script>
+/* ---------- Helpers UI ---------- */
+function toast(msg, ok=true){
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  el.style.borderColor = ok ? 'var(--border)' : '#7a1a1a';
+  el.style.opacity = 1;
+  setTimeout(()=>{ el.style.opacity = 0; setTimeout(()=> el.style.display='none', 250); }, 1800);
+}
+function timeAgo(ts){
+  const secs = Math.max(0, Math.floor(Date.now()/1000 - ts));
+  if(secs < 60) return `hace ${secs}s`;
+  const mins = Math.floor(secs/60); if(mins < 60) return `hace ${mins} min`;
+  const hrs = Math.floor(mins/60); if(hrs < 24) return `hace ${hrs} h`;
+  const d = Math.floor(hrs/24); return `hace ${d} d`;
+}
+function renderTimeago(){
+  document.querySelectorAll('.timeago').forEach(el=>{
+    const ts = Number(el.getAttribute('data-ts')||0);
+    if(ts>0) el.textContent = ` · ${timeAgo(ts)}`;
+  });
+}
+
+/* ---------- Alta ---------- */
+async function addFuente(e){
+  e.preventDefault();
+  const input = document.getElementById('new-url');
+  const url = input.value.trim();
+  if(!url) return;
+  const btn = e.submitter; btn?.setAttribute('disabled','');
+  try{
+    const r = await fetch('/api/fuentes', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+    if(!r.ok) throw new Error(await r.text());
+    toast('Fuente agregada');
+    location.reload();
+  }catch(err){
+    toast('Error al agregar: ' + (err.message||err), false);
+  }finally{
+    btn?.removeAttribute('disabled');
+  }
+}
+
+/* ---------- Util fila ---------- */
+function rowData(btn){
+  const tr = btn.closest('tr');
+  const id = tr.getAttribute('data-id');
+  const url = tr.querySelector('.url-input').value.trim();
+  const activo = tr.querySelector('.activo-toggle').checked;
+  return {tr, id, url, activo};
+}
+function setRowBusy(tr, on){
+  tr.style.opacity = on ? .6 : 1;
+  tr.style.pointerEvents = on ? 'none' : '';
+}
+function markDirty(input, dirty=true){
+  const tr = input.closest('tr');
+  tr.style.outline = dirty ? '1px dashed #3aa3ff' : '';
+}
+
+/* ---------- Guardar / actualizar ---------- */
+let _debounceTimers = new Map();
+async function guardar(btn){
+  const {tr, id, url, activo} = rowData(btn);
+  setRowBusy(tr, true);
+  try{
+    const r = await fetch(`/api/fuentes/${id}`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url, activo})});
+    if(!r.ok) throw new Error(await r.text());
+    toast('Guardado');
+    tr.style.outline = '';
+    tr.setAttribute('data-activo', activo ? 1 : 0);
+    const badge = tr.querySelector('[data-badge]');
+    if(badge) badge.textContent = activo ? '🟢 Activa' : '⚪ Inactiva';
+  }catch(err){
+    toast('Error al guardar: ' + (err.message||err), false);
+  }finally{
+    setRowBusy(tr, false);
+  }
+}
+function autoSave(input){
+  markDirty(input, true);
+  const tr = input.closest('tr');
+  const key = tr.getAttribute('data-id');
+  clearTimeout(_debounceTimers.get(key));
+  _debounceTimers.set(key, setTimeout(()=>{
+    const btn = tr.querySelector('.actions button'); // primer botón = Guardar
+    if(btn) guardar(btn);
+  }, 600));
+}
+
+/* ---------- Scrapear ---------- */
+async function scrapear(btn){
+  const {tr, id} = rowData(btn);
+  setRowBusy(tr, true);
+  try{
+    const r = await fetch(`/api/fuentes/${id}/scrape`, {method:'POST'});
+    const data = await r.json();
+    if(!r.ok) throw new Error(JSON.stringify(data));
+    toast('Scrape completado');
+    // refrescar "último scrape"
+    const cell = tr.querySelector('time[data-iso]');
+    if(cell){
+      const now = new Date().toISOString();
+      cell.setAttribute('data-iso', now);
+      cell.textContent = new Date(now).toLocaleString();
+      const ago = tr.querySelector('.timeago');
+      if(ago){
+        ago.setAttribute('data-ts', Math.floor(Date.now()/1000));
+        renderTimeago();
+      }
+    }
+  }catch(err){
+    toast('Error al scrapear: ' + (err.message||err), false);
+  }finally{
+    setRowBusy(tr, false);
+  }
+}
+
+/* ---------- Borrar ---------- */
+async function borrar(btn, purge=false){
+  const {tr, id} = rowData(btn);
+  const msg = purge
+    ? '¿Eliminar la fuente y TODAS sus noticias asociadas? Esta acción NO se puede deshacer.'
+    : '¿Eliminar esta fuente? (NO borrará noticias pasadas)';
+  if(!confirm(msg)) return;
+  setRowBusy(tr, true);
+  try{
+    const url = purge ? `/api/fuentes/${id}?purge=1` : `/api/fuentes/${id}`;
+    const r = await fetch(url, {method:'DELETE'});
+    const data = await r.json().catch(()=> ({}));
+    if(!r.ok) throw new Error(JSON.stringify(data)||'HTTP '+r.status);
+    tr.remove();
+    toast(purge ? `Fuente borrada. Purgadas: ${data.purged_noticias||0}` : 'Fuente borrada');
+    updateStats();
+    updateBulkState();
+  }catch(err){
+    toast('Error al borrar: ' + (err.message||err), false);
+    setRowBusy(tr, false);
+  }
+}
+
+/* ---------- Masivas ---------- */
+function selectedRows(){
+  return Array.from(document.querySelectorAll('#fuentes-tbody .row-check:checked')).map(ch=> ch.closest('tr'));
+}
+function updateBulkState(){
+  const any = selectedRows().length > 0;
+  ['btnScrapearSel','btnActivarSel','btnDesactivarSel','btnBorrarSel','btnPurgarSel'].forEach(id=>{
+    const el = document.getElementById(id); if(el) el.disabled = !any;
+  });
+}
+async function doBulk(action){
+  const rows = selectedRows();
+  if(rows.length===0) return;
+  if(action==='delete' || action==='purge'){
+    const msg = action==='purge'
+      ? '¿Borrar y PURGAR noticias de todas las fuentes seleccionadas?'
+      : '¿Borrar todas las fuentes seleccionadas?';
+    if(!confirm(msg)) return;
+  }
+  for(const tr of rows){
+    const id = tr.getAttribute('data-id');
+    setRowBusy(tr, true);
+    try{
+      if(action==='scrape'){
+        const r = await fetch(`/api/fuentes/${id}/scrape`, {method:'POST'});
+        if(!r.ok) throw 0;
+      } else if(action==='activate' || action==='deactivate'){
+        const activo = (action==='activate');
+        const url = tr.querySelector('.url-input').value.trim();
+        const r = await fetch(`/api/fuentes/${id}`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url, activo})});
+        if(!r.ok) throw 0;
+        tr.querySelector('.activo-toggle').checked = activo;
+        tr.setAttribute('data-activo', activo ? 1 : 0);
+        const badge = tr.querySelector('[data-badge]');
+        if(badge) badge.textContent = activo ? '🟢 Activa' : '⚪ Inactiva';
+      } else if(action==='delete' || action==='purge'){
+        const url = action==='purge' ? `/api/fuentes/${id}?purge=1` : `/api/fuentes/${id}`;
+        const r = await fetch(url, {method:'DELETE'});
+        if(!r.ok) throw 0;
+        tr.remove();
+      }
+    }catch{
+      // continua con el siguiente
+    }finally{
+      setRowBusy(tr, false);
+    }
+  }
+  toast('Acción masiva finalizada');
+  updateStats();
+  updateBulkState();
+}
+
+/* ---------- Filtro en cliente ---------- */
+function updateStats(){
+  const rows = Array.from(document.querySelectorAll('#fuentes-tbody tr'));
+  const total = rows.length;
+  const activas = rows.filter(tr=> tr.getAttribute('data-activo') === '1').length;
+  document.getElementById('countTotal').textContent = total;
+  document.getElementById('countActivas').textContent = activas;
+  document.getElementById('countInactivas').textContent = (total - activas);
+}
+function applyFilter(){
+  const txt = (document.getElementById('filterInput').value||'').toLowerCase().trim();
+  const onlyActive = document.getElementById('soloActivas').checked;
+  document.querySelectorAll('#fuentes-tbody tr').forEach(tr=>{
+    const url = tr.querySelector('.url-input')?.value.toLowerCase() || '';
+    const domain = tr.querySelector('td:nth-child(4) .chip')?.textContent.toLowerCase() || '';
+    const isActive = tr.getAttribute('data-activo') === '1';
+    const hit = (!txt || url.includes(txt) || domain.includes(txt));
+    const pass = hit && (!onlyActive || isActive);
+    tr.style.display = pass ? '' : 'none';
+  });
+}
+
+/* ---------- Eventos ---------- */
+document.addEventListener('DOMContentLoaded', ()=>{
+  renderTimeago();
+
+  // auto save
+  document.querySelectorAll('.url-input').forEach(el=>{
+    el.addEventListener('input', ()=> autoSave(el));
+  });
+  document.querySelectorAll('.activo-toggle').forEach(el=>{
+    el.addEventListener('change', ()=> autoSave(el));
+  });
+
+  // selección/bulk
+  document.getElementById('checkAll')?.addEventListener('change', (e)=>{
+    const on = e.target.checked;
+    document.querySelectorAll('#fuentes-tbody .row-check').forEach(ch=> ch.checked = on);
+    updateBulkState();
+  });
+  document.querySelectorAll('#fuentes-tbody .row-check').forEach(ch=>{
+    ch.addEventListener('change', updateBulkState);
+  });
+  document.getElementById('btnScrapearSel')?.addEventListener('click', ()=> doBulk('scrape'));
+  document.getElementById('btnActivarSel')?.addEventListener('click', ()=> doBulk('activate'));
+  document.getElementById('btnDesactivarSel')?.addEventListener('click', ()=> doBulk('deactivate'));
+  document.getElementById('btnBorrarSel')?.addEventListener('click', ()=> doBulk('delete'));
+  document.getElementById('btnPurgarSel')?.addEventListener('click', ()=> doBulk('purge'));
+
+  // filtro
+  document.getElementById('filterInput')?.addEventListener('input', applyFilter);
+  document.getElementById('soloActivas')?.addEventListener('change', applyFilter);
+
+  // atajo /
+  document.addEventListener('keydown', (e)=>{
+    if(e.key === '/'){
+      const flt = document.getElementById('filterInput');
+      if(flt){ e.preventDefault(); flt.focus(); }
+    }
+  });
+});
+
+/* ---------- Botones existentes ---------- */
+async function scrapearTodas(){
+  const r = await fetch('/api/scrape', {method:'POST'});
+  const data = await r.json();
+  toast('Scrape masivo lanzado');
+  // Opcional: recarga para ver resultados
+  setTimeout(()=> location.reload(), 600);
+}
+</script>
+{% endblock %}

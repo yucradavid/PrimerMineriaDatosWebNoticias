@@ -1,0 +1,250 @@
+<!-- app/templates/stats.html -->
+{% extends "base.html" %}
+{% block title %}Estadísticas{% endblock %}
+{% block content %}
+<section class="stats">
+  <header style="display:flex;align-items:end;gap:12px;flex-wrap:wrap;justify-content:space-between">
+    <div>
+      <h1 style="margin:0 0 6px">Estadísticas</h1>
+      <p class="meta">Visión general del sistema y actividad de scraping.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" id="btnScrapeNow">Scrapear ahora</button>
+      <a class="btn" href="{{ url_for('api.export_csv') }}">Export CSV</a>
+      <a class="btn" href="{{ url_for('api.export_json') }}">Export JSON</a>
+    </div>
+  </header>
+
+  <!-- KPIs del backend (ya los pasas en 'data') -->
+  <ul class="stat-list" style="margin-top:10px">
+    <li>
+      <span>Total de noticias</span><strong id="kpiTotal">{{ data['total'] }}</strong>
+      <div class="meta">Acumulado en la BD</div>
+    </li>
+    <li>
+      <span>Noticias actualizadas</span><strong id="kpiActualizadas">{{ data['actualizadas'] }}</strong>
+      <div class="meta"><span id="kpiRatioAct"></span> del total</div>
+    </li>
+    <li>
+      <span>Cambios en las últimas 24h</span><strong id="kpiCambios">{{ data['cambios_24h'] }}</strong>
+      <div class="meta">Delta reciente</div>
+    </li>
+    <li>
+      <span>Fuentes activas</span><strong id="kpiFuentesAct">—</strong>
+      <div class="meta"><span id="kpiFuentesInact">—</span> inactivas</div>
+    </li>
+  </ul>
+
+  <!-- Barras de progreso -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:8px">
+    <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px">
+      <div class="meta">Progreso de actualización</div>
+      <div style="height:10px;border:1px solid var(--border);border-radius:999px;background:#0f1216;overflow:hidden;margin-top:8px">
+        <div id="barActualizadas" style="height:100%;width:0%"></div>
+      </div>
+    </div>
+    <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px">
+      <div class="meta">Estado de fuentes (activas vs inactivas)</div>
+      <div style="height:10px;border:1px solid var(--border);border-radius:999px;background:#0f1216;overflow:hidden;margin-top:8px">
+        <div id="barFuentes" style="height:100%;width:0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gráfico + ranking -->
+  <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;margin-top:12px">
+    <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <h2 style="margin:0;font-size:1.05rem">Tendencia últimos 7 días</h2>
+        <span class="meta" id="trendMeta">Noticias/día</span>
+      </div>
+      <canvas id="trendChart" width="800" height="260" style="width:100%;height:260px;margin-top:8px"></canvas>
+    </div>
+
+    <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px">
+      <h2 style="margin:0 0 8px;font-size:1.05rem">Top 5 fuentes</h2>
+      <table class="table" style="margin-top:6px">
+        <thead><tr><th>Fuente</th><th style="width:80px">Noticias</th></tr></thead>
+        <tbody id="topSourcesBody">
+          <tr><td class="meta">Cargando…</td><td>—</td></tr>
+        </tbody>
+      </table>
+      <p class="meta" style="margin-top:8px"><a href="{{ url_for('web.fuentes_view') }}">Administrar fuentes ↗</a></p>
+    </div>
+  </div>
+
+  <!-- Salud del sistema -->
+  <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:12px">
+    <h2 style="margin:0 0 8px;font-size:1.05rem">Salud del scraper</h2>
+    <ul style="margin:6px 0 0 18px;line-height:1.65">
+      <li>Último scrape (cualquiera): <strong id="healthLastScrape">—</strong> <span class="meta" id="healthAgo"></span></li>
+      <li>Fuentes sin scrape aún: <strong id="healthNever">—</strong></li>
+    </ul>
+  </div>
+</section>
+
+<!-- Toast simple -->
+<div id="toast" style="position:fixed;bottom:16px;right:16px;z-index:50;display:none;background:#0f1216;border:1px solid var(--border);border-radius:10px;padding:10px 14px"></div>
+
+<script>
+(function(){
+  const total = Number({{ data['total']|int }});
+  const actualizadas = Number({{ data['actualizadas']|int }});
+  const cambios24 = Number({{ data['cambios_24h']|int }});
+
+  // KPI ratio
+  const ratio = total > 0 ? (actualizadas/total*100) : 0;
+  document.getElementById('kpiRatioAct').textContent = total>0 ? ratio.toFixed(1)+'%' : '—';
+  const barAct = document.getElementById('barActualizadas');
+  barAct.style.width = Math.min(100, ratio) + '%';
+  barAct.style.background = 'linear-gradient(90deg, var(--accent), var(--primary))';
+
+  // Toast
+  function toast(msg, ok=true){
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.style.display = 'block';
+    el.style.borderColor = ok ? 'var(--border)' : '#7a1a1a';
+    el.style.opacity = 1;
+    setTimeout(()=>{ el.style.opacity = 0; setTimeout(()=> el.style.display='none', 250); }, 1800);
+  }
+
+  // Scrape ahora
+  document.getElementById('btnScrapeNow')?.addEventListener('click', async ()=>{
+    try{
+      const r = await fetch('/api/scrape', {method:'POST'});
+      if(!r.ok) throw new Error(await r.text());
+      toast('Scrape masivo lanzado');
+    }catch(e){ toast('Error al iniciar scrape', false); }
+  });
+
+  // Helpers de tiempo
+  function timeAgo(tsMs){
+    const secs = Math.max(0, Math.floor((Date.now()-tsMs)/1000));
+    if(secs < 60) return `hace ${secs}s`;
+    const mins = Math.floor(secs/60); if(mins < 60) return `hace ${mins} min`;
+    const hrs = Math.floor(mins/60); if(hrs < 24) return `hace ${hrs} h`;
+    const d = Math.floor(hrs/24); return `hace ${d} d`;
+  }
+
+  // Carga fuentes y salud
+  fetch('/api/fuentes').then(r=>r.json()).then(fuentes=>{
+    const act = fuentes.filter(f=> !!f.activo).length;
+    const inact = fuentes.length - act;
+    document.getElementById('kpiFuentesAct').textContent = act;
+    document.getElementById('kpiFuentesInact').textContent = inact;
+
+    const bar = document.getElementById('barFuentes');
+    const pct = (fuentes.length>0) ? (act/fuentes.length*100) : 0;
+    bar.style.width = pct + '%';
+    bar.style.background = 'linear-gradient(90deg, var(--primary), var(--accent))';
+
+    // Salud: último scrape
+    const times = fuentes.map(f=> f.last_scraped_at ? (new Date(f.last_scraped_at)).getTime() : null).filter(Boolean);
+    const last = times.length ? Math.max(...times) : null;
+    document.getElementById('healthLastScrape').textContent = last ? new Date(last).toLocaleString() : '—';
+    document.getElementById('healthAgo').textContent = last ? '· '+timeAgo(last) : '';
+    const never = fuentes.filter(f=> !f.last_scraped_at).length;
+    document.getElementById('healthNever').textContent = never;
+
+  }).catch(()=>{ /* silencioso */ });
+
+  // Tendencia y Top fuentes usando export.json (datos completos)
+  fetch('/api/export.json').then(r=>r.json()).then(all=>{
+    // Top 5 fuentes
+    const bySource = {};
+    for(const n of all){
+      const s = (n.source || '—');
+      bySource[s] = (bySource[s]||0)+1;
+    }
+    const top = Object.entries(bySource).sort((a,b)=> b[1]-a[1]).slice(0,5);
+    const tbody = document.getElementById('topSourcesBody');
+    tbody.innerHTML = '';
+    top.forEach(([name,count])=>{
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${name}</td><td class="mono" style="text-align:right">${count}</td>`;
+      tbody.appendChild(tr);
+    });
+
+    // Tendencia 7 días por fecha_publicacion o first_seen_at
+    const today = new Date(); today.setHours(0,0,0,0);
+    const days = [];
+    for(let i=6;i>=0;i--){
+      const d = new Date(today); d.setDate(d.getDate()-i);
+      const key = d.toISOString().slice(0,10);
+      days.push({key, label: d.toLocaleDateString(), count: 0});
+    }
+    function pickDate(n){
+      const ts = n.fecha_publicacion || n.first_seen_at || n.last_seen_at;
+      if(!ts) return null;
+      try { return new Date(ts).toISOString().slice(0,10); } catch { return null; }
+    }
+    for(const n of all){
+      const k = pickDate(n);
+      if(!k) continue;
+      const row = days.find(x=> x.key===k);
+      if(row) row.count++;
+    }
+
+    drawLine('trendChart', days.map(d=>d.count));
+    document.getElementById('trendMeta').textContent = 'Noticias/día · máx ' + Math.max(...days.map(d=>d.count));
+
+  }).catch(()=> {
+    // si falla, deja el canvas vacío
+  });
+
+  // Dibujar línea básica en canvas (sin librerías)
+  function drawLine(id, series){
+    const c = document.getElementById(id);
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    ctx.clearRect(0,0,W,H);
+
+    // fondo
+    ctx.fillStyle = '#0f1216';
+    ctx.fillRect(0,0,W,H);
+
+    // ejes
+    ctx.strokeStyle = '#222831';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(40,10); ctx.lineTo(40,H-30); ctx.lineTo(W-10,H-30); ctx.stroke();
+
+    const max = Math.max(1, ...series);
+    const stepX = (W-60) / (series.length-1);
+    const baseY = H-30;
+
+    // grid horizontal
+    ctx.strokeStyle = '#1a1f27';
+    for(let i=0;i<=4;i++){
+      const y = 10 + (baseY-10)*i/4;
+      ctx.beginPath(); ctx.moveTo(40,y); ctx.lineTo(W-10,y); ctx.stroke();
+    }
+
+    // línea
+    ctx.strokeStyle = '#3aa3ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    series.forEach((v,i)=>{
+      const x = 40 + stepX*i;
+      const y = baseY - (v/max)*(baseY-10);
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+
+    // puntos
+    ctx.fillStyle = '#8fffab';
+    series.forEach((v,i)=>{
+      const x = 40 + stepX*i;
+      const y = baseY - (v/max)*(baseY-10);
+      ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill();
+    });
+
+    // labels Y (0, max)
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = '12px system-ui';
+    ctx.fillText('0', 20, baseY);
+    ctx.fillText(String(max), 14, 16);
+  }
+})();
+</script>
+{% endblock %}

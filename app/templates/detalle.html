@@ -1,0 +1,237 @@
+<!-- app/templates/detalle.html -->
+{% extends "base.html" %}
+{% block title %}{{ (n.titulo or 'Detalle') if n else 'No encontrada' }} | Noticias{% endblock %}
+
+{% block content %}
+{% if not n %}
+  <div class="detail content">
+    <p><strong>No se encontró la noticia.</strong></p>
+    <p><a class="btn" href="{{ url_for('web.home') }}">‹ Volver al inicio</a></p>
+  </div>
+{% else %}
+
+  {# ---- Métricas rápidas ---- #}
+  {% set has_text = n.contenido and (n.contenido | trim) %}
+  {% set word_count = has_text and (n.contenido.split() | length) or 0 %}
+  {% set read_minutes = (word_count / 220.0) | round(0, 'ceil') %}
+  {% set source_slug = n.source and (n.source | urlencode) or None %}
+
+  <article class="detail">
+    <header style="margin-bottom:12px">
+      <h1 style="margin-bottom:6px">{{ n.titulo or "(Sin título)" }}</h1>
+
+      <div class="meta-row">
+        {% if n.source %}
+          <a class="chip" href="{{ url_for('web.por_fuente', source_slug=source_slug) }}" title="Ver más de esta fuente">{{ n.source }}</a>
+        {% else %}
+          <span class="chip">—</span>
+        {% endif %}
+        {% if n.categoria %}<span class="chip">{{ n.categoria }}</span>{% endif %}
+        {% if n.autor %}<span class="chip">Autor: {{ n.autor }}</span>{% endif %}
+        {% if n.update_count and n.update_count > 0 %}
+          <span class="chip warn">Actualizada ×{{ n.update_count }}</span>
+        {% endif %}
+      </div>
+
+      <div class="dates" style="margin-top:6px">
+        {% if n.fecha_publicacion %}<span>Publicado: <time data-iso="{{ n.fecha_publicacion.isoformat() }}"></time></span>{% endif %}
+        <span>Primera vez visto: <time data-iso="{{ n.first_seen_at.isoformat() }}"></time></span>
+        <span>Último visto: <time data-iso="{{ n.last_seen_at.isoformat() }}"></time></span>
+        {% if n.last_changed_at %}<span>Último cambio: <time data-iso="{{ n.last_changed_at.isoformat() }}"></time></span>{% endif %}
+      </div>
+
+      <div class="meta-row" style="margin-top:10px">
+        {% if has_text %}
+          <span class="chip" title="Palabras estimadas">{{ word_count }} palabras</span>
+          <span class="chip" title="Tiempo de lectura estimado">~{{ read_minutes }} min lectura</span>
+        {% else %}
+          <span class="chip">Sin texto extraído</span>
+        {% endif %}
+        {% if n.content_hash %}
+          <span class="chip mono" title="Hash de contenido">{{ n.content_hash[:10] }}…</span>
+        {% endif %}
+      </div>
+
+      <div class="meta-row" style="margin-top:8px; gap:8px; flex-wrap:wrap">
+        <a class="btn" href="{{ n.url }}" target="_blank" rel="noopener">Abrir fuente ↗</a>
+        {% if n.source %}
+          <a class="btn" href="{{ url_for('web.por_fuente', source_slug=source_slug) }}">Más de {{ n.source }}</a>
+        {% endif %}
+        <button class="btn" id="btn-copy">Copiar enlace</button>
+        <button class="btn" id="btn-share">Compartir</button>
+        <button class="btn" id="btn-rescrape" title="Atajo: R">Re-scrapear</button>
+        <button class="btn" id="btn-back" title="Atajo: B">‹ Volver</button>
+      </div>
+    </header>
+
+    {% if n.imagen_local or n.imagen_url %}
+      <figure class="hero" style="margin:10px 0 16px">
+        {% if n.imagen_local %}
+          {% set fname = n.imagen_local.split('/')[-1] %}
+          <a href="{{ url_for('api.get_image', filename=fname) }}" target="_blank" rel="noopener" title="Abrir imagen en nueva pestaña">
+            <img src="{{ url_for('api.get_image', filename=fname) }}" alt="imagen destacada" loading="lazy">
+          </a>
+        {% else %}
+          <a href="{{ n.imagen_url }}" target="_blank" rel="noopener" title="Abrir imagen en nueva pestaña">
+            <img src="{{ n.imagen_url }}" alt="imagen destacada" loading="lazy">
+          </a>
+        {% endif %}
+      </figure>
+    {% endif %}
+
+    <section class="content">
+      <h2>Contenido</h2>
+      {% if has_text %}
+        <pre style="white-space: pre-wrap; margin:0">{{ n.contenido }}</pre>
+      {% else %}
+        <p><em>Sin contenido extraído.</em></p>
+      {% endif %}
+    </section>
+
+    <section class="changes">
+      <h2 style="margin-top:16px">Historial de cambios</h2>
+      {% if cambios and cambios|length > 0 %}
+        <table class="table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Campo</th>
+              <th>Resumen</th>
+              <th>Fecha</th>
+              <th>Detalles</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in cambios %}
+            {% set old_len = (c.valor_anterior or '')|length %}
+            {% set new_len = (c.valor_nuevo or '')|length %}
+            <tr>
+              <td>{{ loop.index }}</td>
+              <td><code>{{ c.campo }}</code></td>
+              <td class="mono">
+                {% if c.campo in ['titulo','contenido'] %}
+                  largo: {{ old_len }} → {{ new_len }}
+                {% elif c.campo == 'fecha_publicacion' %}
+                  {% if c.valor_anterior %}<time data-iso="{{ c.valor_anterior }}"></time>{% else %}—{% endif %}
+                  →
+                  {% if c.valor_nuevo %}<time data-iso="{{ c.valor_nuevo }}"></time>{% else %}—{% endif %}
+                {% else %}
+                  cambiado
+                {% endif %}
+              </td>
+              <td><time data-iso="{{ c.changed_at.isoformat() }}"></time></td>
+              <td>
+                <details>
+                  <summary>Ver</summary>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+                    <div>
+                      <div class="chip" style="margin-bottom:6px">Anterior</div>
+                      <div class="mono" style="white-space:pre-wrap;max-height:220px;overflow:auto">{{ c.valor_anterior }}</div>
+                    </div>
+                    <div>
+                      <div class="chip" style="margin-bottom:6px">Nuevo</div>
+                      <div class="mono" style="white-space:pre-wrap;max-height:220px;overflow:auto">{{ c.valor_nuevo }}</div>
+                    </div>
+                  </div>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p><em>No hay cambios registrados.</em></p>
+      {% endif %}
+    </section>
+  </article>
+
+  <p style="margin-top:14px">
+    <a class="btn" href="{{ url_for('web.home') }}">‹ Volver al inicio</a>
+  </p>
+
+  <script>
+    // ---- Utilidades de fecha local ----
+    (function fmtRel(){
+      const els = document.querySelectorAll('[data-iso]');
+      els.forEach(el=>{
+        const iso = el.getAttribute('data-iso');
+        if(!iso) return;
+        const d = new Date(iso);
+        if(!isNaN(d)) el.textContent = d.toLocaleString();
+      });
+    })();
+
+    // ---- Acciones ----
+    const btnCopy = document.getElementById('btn-copy');
+    const btnShare = document.getElementById('btn-share');
+    const btnRescrape = document.getElementById('btn-rescrape');
+    const btnBack = document.getElementById('btn-back');
+    const srcUrl = "{{ n.url }}";
+
+    btnCopy?.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      try{
+        await navigator.clipboard.writeText(srcUrl);
+        btnCopy.textContent = "Copiado ✓";
+        setTimeout(()=> btnCopy.textContent = "Copiar enlace", 1200);
+      }catch{
+        alert("No se pudo copiar el enlace");
+      }
+    });
+
+    btnShare?.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      if(navigator.share){
+        try{
+          await navigator.share({title: "{{ (n.titulo or 'Noticia') | replace('"','\\\"') }}", url: srcUrl});
+        }catch(_){}
+      }else{
+        // Fallback: copiar
+        try{
+          await navigator.clipboard.writeText(srcUrl);
+          alert("Enlace copiado al portapapeles.");
+        }catch{
+          prompt("Copia el enlace:", srcUrl);
+        }
+      }
+    });
+
+    btnRescrape?.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      btnRescrape.disabled = true;
+      btnRescrape.textContent = "Re-scrapeando…";
+      try{
+        const r = await fetch("/api/scrape/url", {
+          method: "POST",
+          headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({url: srcUrl})
+        });
+        const data = await r.json();
+        alert("Resultado:\n" + JSON.stringify(data, null, 2));
+        // refrescar para ver cambios
+        location.reload();
+      }catch(err){
+        alert("Error al re-scrapear");
+        console.error(err);
+      }finally{
+        btnRescrape.disabled = false;
+        btnRescrape.textContent = "Re-scrapear";
+      }
+    });
+
+    btnBack?.addEventListener('click', (e)=>{
+      e.preventDefault();
+      if (document.referrer) history.back();
+      else window.location.href = "{{ url_for('web.home') }}";
+    });
+
+    // ---- Atajos de teclado ----
+    document.addEventListener('keydown', (ev)=>{
+      if(ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
+      if(ev.key === 'r' || ev.key === 'R'){ ev.preventDefault(); btnRescrape?.click(); }
+      if(ev.key === 'b' || ev.key === 'B'){ ev.preventDefault(); btnBack?.click(); }
+    });
+  </script>
+
+{% endif %}
+{% endblock %}

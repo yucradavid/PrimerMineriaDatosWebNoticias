@@ -1,0 +1,130 @@
+<!-- app/templates/base.html -->
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}Noticias{% endblock %}</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Agregador de noticias en tiempo real con scraper automático.">
+  <link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet">
+
+  <style>
+    /* Dropdown de fuentes */
+    .dropdown { position:relative; display:inline-block; }
+    .dropdown-menu {
+      display:none;
+      position:absolute;
+      background:var(--panel);
+      border:1px solid var(--border);
+      border-radius:8px;
+      padding:6px 0;
+      min-width:220px;
+      max-height:60vh;
+      overflow:auto;
+      z-index:20;
+    }
+    .dropdown:hover .dropdown-menu { display:block; }
+    .dropdown-menu a {
+      display:block;
+      padding:6px 12px;
+      color:var(--text);
+      text-decoration:none;
+    }
+    .dropdown-menu a:hover { background:#151a21; }
+
+    /* Botón modo oscuro */
+    .theme-toggle {
+      cursor:pointer;
+      padding:6px 10px;
+      border-radius:6px;
+      border:1px solid var(--border);
+      background:var(--panel);
+      color:var(--text);
+      font-size:0.85rem;
+    }
+    .theme-toggle:hover { background:#151a21; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('web.home') }}">📰 David Lord Noticias</a>
+    <nav>
+      <a href="{{ url_for('web.home') }}">Inicio</a>
+      <a href="{{ url_for('web.stats_view') }}">Estadísticas</a>
+      <a href="{{ url_for('api.export_csv') }}">Export CSV</a>
+      <a href="{{ url_for('api.export_json') }}">Export JSON</a>
+      <a href="{{ url_for('web.fuentes_view') }}">Fuentes</a>
+      {% if _fuentes_nav and _fuentes_nav|length > 0 %}
+        <span style="margin-left:8px;opacity:.5">|</span>
+        <span class="dropdown">
+          <span style="margin-left:8px;color:#9aa4b2;cursor:pointer">Por fuente ▾</span>
+          <div class="dropdown-menu">
+            {% for f in _fuentes_nav %}
+              <a href="{{ url_for('web.por_fuente', source_slug=f.slug) }}">{{ f.name }} ({{ f.count }})</a>
+            {% endfor %}
+          </div>
+        </span>
+      {% endif %}
+      <span style="margin-left:12px">
+        <button id="themeToggle" class="theme-toggle">🌓 Tema</button>
+      </span>
+    </nav>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <small>© <span id="year"></span> | Generado por tu scraper 🛠️</small>
+  </footer>
+
+  <script>
+    // --- Formato de fechas ---
+    function fmtRel(selector){
+      document.querySelectorAll(selector).forEach(el=>{
+        const iso = el.getAttribute('data-iso');
+        if(!iso) return;
+        const d = new Date(iso);
+        if(isNaN(d.getTime())) return;
+        el.textContent = d.toLocaleString();
+      });
+    }
+
+    // --- Tema oscuro/claro ---
+    const root = document.documentElement;
+    function setTheme(dark){
+      if(dark){
+        root.classList.add("dark");
+        localStorage.setItem("theme","dark");
+      } else {
+        root.classList.remove("dark");
+        localStorage.setItem("theme","light");
+      }
+    }
+    function toggleTheme(){
+      setTheme(!root.classList.contains("dark"));
+    }
+
+    // --- Atajos de teclado ---
+    function setupShortcuts(){
+      document.addEventListener("keydown",(e)=>{
+        if(e.key==="/"){
+          const search=document.querySelector("input[name='q']");
+          if(search){ e.preventDefault(); search.focus(); }
+        }
+        if(e.key==="h") window.location="{{ url_for('web.home') }}";
+        if(e.key==="f") window.location="{{ url_for('web.fuentes_view') }}";
+      });
+    }
+
+    document.addEventListener("DOMContentLoaded",()=>{
+      fmtRel("[data-iso]");
+      document.getElementById("year").textContent = new Date().getFullYear();
+      document.getElementById("themeToggle")?.addEventListener("click", toggleTheme);
+      if(localStorage.getItem("theme")==="dark"){ setTheme(true); }
+      setupShortcuts();
+    });
+  </script>
+</body>
+</html>

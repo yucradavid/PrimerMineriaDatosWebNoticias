@@ -1,0 +1,11 @@
+Flask==3.0.3
+SQLAlchemy==2.0.32
+psycopg2-binary==2.9.9        # solo si usas Postgres; en SQLite no se usa
+python-dotenv==1.0.1
+requests==2.32.3
+beautifulsoup4==4.12.3
+trafilatura==1.9.0
+python-dateutil==2.9.0.post0
+APScheduler==3.10.4
+pillow==10.4.0
+feedparser==6.0.11
